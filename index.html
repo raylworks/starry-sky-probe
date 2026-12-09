@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>指向探针</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 8px 10px 80px; background: #111; color: #eee; }
+  h1 { font-size: 18px; margin: 4px 0; }
+  h2 { font-size: 16px; margin: 14px 0 4px; color: #9cf; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  td, th { border-bottom: 1px solid #333; padding: 2px 4px; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+  .live { position: sticky; top: 0; background: #111; padding-bottom: 4px; z-index: 2; border-bottom: 1px solid #444; }
+  .step { border: 1px solid #333; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+  .step.done { border-color: #3a6; }
+  .step p { margin: 2px 0 6px; color: #bbb; }
+  button { font-size: 16px; padding: 8px 12px; margin: 2px 4px 2px 0; border-radius: 6px; border: 0; background: #357; color: #fff; }
+  button:disabled { opacity: .4; }
+  .res { font-size: 13px; color: #8d8; white-space: pre-wrap; word-break: break-all; }
+  .warn { color: #f96; }
+  label { display: inline-block; margin-right: 12px; }
+  #status { font-size: 13px; color: #aaa; }
+  #banner { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px; font-size: 22px; text-align: center; background: #a50; display: none; z-index: 20; }
+  #cam { position: fixed; inset: 0; background: #000; display: none; z-index: 10; }
+  #cam video { width: 100%; height: 100%; object-fit: cover; }
+  #cam .cross { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border: 2px solid #f33; border-radius: 50%; }
+  #cam .cross::before, #cam .cross::after { content: ''; position: absolute; background: #f33; }
+  #cam .cross::before { left: 29px; top: -20px; width: 2px; height: 100px; }
+  #cam .cross::after { top: 29px; left: -20px; height: 2px; width: 100px; }
+  #cam .hud { position: absolute; left: 0; right: 0; top: 0; padding: 8px; background: rgba(0,0,0,.55); font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; }
+  #cam .bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; background: rgba(0,0,0,.55); }
+  select { font-size: 16px; max-width: 100%; }
+  input[type=text] { width: 95%; font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="live">
+  <h1>指向探针 <span id="browser"></span></h1>
+  <table>
+    <thead><tr><th>数据源</th><th>方位°</th><th>仰角°</th><th>Hz</th></tr></thead>
+    <tbody id="liveRows"></tbody>
+  </table>
+  <div id="status"></div>
+</div>
+
+<h2>环境</h2>
+<div id="env" class="res"></div>
+<div>
+  <label><input type="checkbox" id="outdoor"> 当前在室外</label>
+  <label><input type="checkbox" id="calibrated"> 已做过 8 字校准</label>
+</div>
+
+<h2>测试步骤</h2>
+<div id="steps"></div>
+
+<h2>备注（随下一条记录一起保存）</h2>
+<input type="text" id="note" placeholder="例如：权限弹窗的样子、异常现象">
+
+<h2>导出（每个浏览器测完各导出一次）</h2>
+<p><button id="share">分享文件</button><button id="download">下载文件</button><button id="clear">清空记录</button></p>
+<div id="exportMsg" class="res"></div>
+
+<div id="banner"></div>
+
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="cross"></div>
+  <div class="hud" id="hud"></div>
+  <div class="bar">
+    <select id="target"></select><br>
+    <button id="camRec">记录 5 秒</button>
+    <button id="camClose">关闭</button>
+  </div>
+</div>
+
+<script src="./astronomy.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
