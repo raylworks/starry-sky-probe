@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#060c1c">
+<title>认星原型（一次性）</title>
+<!--
+  原型（用完即弃）：starry-sky ticket 06《怎样从星图上"认出"那个亮点》。
+  同一页面上 4 种识别方式，用 ?variant=A|B|C|D 或底部切换条切换：
+  A 准星、B 点选、C 常驻标注、D 组合（少量常驻标注 + 准星 + 点选）。
+  星和行星用真实数据（HYG × Stellarium 中文名，astronomy-engine 算位置），其余全是粗糙实现。
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #060c1c; color: #eee; overflow: hidden;
+    font-family: system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #status { position: fixed; left: 6px; top: 6px; right: 52px; font-size: 11px; line-height: 1.35; color: #9ab;
+    background: rgba(0,0,0,.35); padding: 3px 6px; border-radius: 6px; pointer-events: none; white-space: pre-wrap; }
+  #status.hidden { display: none; }
+  #gear { position: fixed; right: 6px; top: 6px; width: 40px; height: 40px; border-radius: 20px; border: 0;
+    background: rgba(255,255,255,.12); color: #fff; font-size: 22px; }
+  #card { position: fixed; left: 12px; right: 12px; bottom: 74px; min-height: 64px; padding: 8px 14px; border-radius: 14px;
+    background: rgba(20,30,60,.82); border: 1px solid rgba(160,190,255,.35); display: none; text-align: center; pointer-events: none; }
+  #card .name { font-size: 34px; font-weight: 700; letter-spacing: 2px; color: #fff; }
+  #card .type { font-size: 15px; color: #9cf; margin-top: 2px; }
+  #card .hint { font-size: 17px; color: #9ab; padding-top: 10px; }
+  #chip { position: fixed; right: 10px; bottom: 74px; padding: 8px 14px; border-radius: 18px; border: 0; font-size: 16px;
+    background: rgba(40,70,130,.85); color: #fff; display: none; }
+  #switcher { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center;
+    background: #ffd84a; color: #111; border-radius: 26px; box-shadow: 0 2px 10px rgba(0,0,0,.6); z-index: 30; }
+  #switcher button { width: 52px; height: 48px; border: 0; background: none; font-size: 26px; color: #111; }
+  #switcher span { min-width: 120px; text-align: center; font-size: 17px; font-weight: 700; }
+  #panel { position: fixed; left: 8px; right: 8px; top: 52px; padding: 10px 12px; border-radius: 12px; background: rgba(15,20,40,.96);
+    border: 1px solid #456; display: none; z-index: 40; font-size: 15px; }
+  #panel .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  #panel .row > b { width: 100%; font-weight: 600; color: #9cf; font-size: 13px; }
+  #panel button { font-size: 15px; padding: 7px 11px; border-radius: 8px; border: 1px solid #567; background: #234; color: #fff; }
+  #panel button.on { background: #ffd84a; color: #111; border-color: #ffd84a; }
+  #panel small { color: #89a; }
+  #intro { position: fixed; inset: 0; background: #060c1c; z-index: 50; padding: 24px 22px; overflow: auto; font-size: 16px; line-height: 1.55; }
+  #intro h1 { font-size: 24px; margin: 8px 0 12px; }
+  #intro li { margin: 4px 0; }
+  #intro button { display: block; width: 100%; margin-top: 18px; font-size: 22px; padding: 14px; border-radius: 14px; border: 0; background: #ffd84a; color: #111; font-weight: 700; }
+  #toast { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); background: rgba(0,0,0,.85); padding: 10px 16px;
+    border-radius: 10px; font-size: 16px; display: none; z-index: 45; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="status"></div>
+<button id="gear" aria-label="设置">⚙</button>
+<div id="card"></div>
+<button id="chip"></button>
+<div id="switcher"><button id="prev" aria-label="上一个">‹</button><span id="vlabel"></span><button id="next" aria-label="下一个">›</button></div>
+<div id="toast"></div>
+
+<div id="panel">
+  <div class="row"><b>名字旁显示类别（恒星 / 行星 / 月亮）</b>
+    <button data-k="showType" data-v="1">显示</button><button data-k="showType" data-v="0">不显示</button></div>
+  <div class="row"><b>C 常驻标注：标到几等（行星和月亮总是标）</b>
+    <button data-k="labelMag" data-v="1">1 等</button><button data-k="labelMag" data-v="2">2 等</button>
+    <button data-k="labelMag" data-v="3">3 等</button><button data-k="labelMag" data-v="4">4 等</button></div>
+  <div class="row"><b>D 组合：常驻标注标到几等</b>
+    <button data-k="comboMag" data-v="-9">只标行星和月亮</button><button data-k="comboMag" data-v="1">1 等</button>
+    <button data-k="comboMag" data-v="1.5">1.5 等</button><button data-k="comboMag" data-v="2">2 等</button></div>
+  <div class="row"><b>拥挤时</b>
+    <button data-k="avoid" data-v="1">挤不下的标注隐藏</button><button data-k="avoid" data-v="0">全部画出（允许重叠）</button></div>
+  <div class="row"><b>视野（屏幕宽度对应的角度；也可以双指缩放）</b>
+    <button id="fovMinus">−</button><span id="fovVal"></span><button id="fovPlus">＋</button></div>
+  <div class="row"><b>观看方式</b>
+    <button data-k="mode" data-v="follow">跟随模式</button><button data-k="mode" data-v="manual">手动模式</button></div>
+  <div class="row"><b>对齐：跟随模式下左右拖动星图可以修正方位偏差</b>
+    <span id="offVal"></span><button id="offReset">归零</button></div>
+  <div class="row"><button id="fs">全屏</button><button id="statusToggle">隐藏/显示状态栏</button><button id="close">关闭设置</button></div>
+  <small>原型不画太阳，背景始终是夜空；地平线以下的天体画得很暗，不参与标注和选择。星表 HYG v4.1，中文名 Stellarium 中国星空文化（均 CC BY-SA 4.0），位置用 astronomy-engine 计算。</small>
+</div>
+
+<div id="intro">
+  <h1>认星原型 ✨</h1>
+  <p>举起手机对着天空，屏幕上的星图会跟着转。试试用不同的方式认出天上的亮点叫什么。</p>
+  <ul>
+    <li>底部黄色条的 ‹ › 切换 4 种方式：<b>A 准星</b>、<b>B 点选</b>、<b>C 常驻标注</b>、<b>D 组合</b>。</li>
+    <li>双指缩放改变视野；星图对不上天空时，左右拖动可以手动对齐。</li>
+    <li>右上角 ⚙ 里可以改：名字旁是否显示类别、常驻标注标到几等、拥挤时怎么办。</li>
+  </ul>
+  <p style="color:#9ab;font-size:14px">会请求位置权限（只在手机上用，不上传）。拒绝的话用北京的位置。</p>
+  <button id="start">开始</button>
+</div>
+
+<script src="../astronomy.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

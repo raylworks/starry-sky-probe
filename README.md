@@ -7,4 +7,16 @@
 - 同时读取三种数据源：`deviceorientationabsolute`、`deviceorientation`、`AbsoluteOrientationSensor`，并用 Device Orientation 规范的旋转矩阵 Rz(α)·Rx(β)·Ry(γ) 换算出手机背面的方位和仰角（见 `geom.js`）。
 - 天体真值用 [astronomy-engine](https://github.com/cosinekitty/astronomy)（MIT，`astronomy.js` 是它的浏览器构建 v2.1.19）计算。
 
+## 认星原型（`identify/`）
+
+《星空》ticket 06《怎样从星图上"认出"那个亮点》的一次性 UI 原型：同一张星图上 4 种识别方式，用 `?variant=A|B|C|D` 或底部黄色切换条切换。
+
+- 页面地址：<https://raylworks.github.io/starry-sky-probe/identify/>
+- A 准星：屏幕中心有圆圈，对准哪颗**天体**，底部大字显示它的名字。
+- B 点选：星图上不标名字，点一下亮点，旁边弹出名字气泡。
+- C 常驻标注：亮于某个星等的**天体**都标名字，挤不下的隐藏；右下角按钮切换标到几等。
+- D 组合：只常驻标注最亮的几个，其余靠准星或点选。
+- 星表 `identify/stars.js` 由 `identify/build-stars.mjs` 从 HYG v4.1（CC BY-SA 4.0）和 Stellarium 中国星空文化 `index.json`（CC BY-SA 4.0）生成，取名规则同 ticket 08；因此 `stars.js` 也以 CC BY-SA 4.0 发布。行星和月亮位置用 `astronomy.js` 实时计算。
+- 只在内存里保存设置，不记录、不上传位置。
+
 用完即弃，不再维护。
