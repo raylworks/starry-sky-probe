@@ -11,7 +11,7 @@ const round1 = (x) => Math.round(x * 10) / 10;
 
 // ---------------- 传感器 ----------------
 const latest = {}, counts = {}, stamps = {}, events = [];
-let rec = null, sensorError = null;
+let rec = null, busy = false, sensorError = null;
 
 function onSample(src, raw, dir) {
   const t = performance.now();
@@ -48,6 +48,41 @@ function logEvent(type, detail) {
   const t = performance.now();
   events.push([Math.round(t), type, detail]);
   if (rec) rec.events.push([Math.round(t - rec.t0), type, detail]);
+}
+
+// 新建一个 AbsoluteOrientationSensor，2 秒内看它给读数还是报错（用于“关闭运动传感器后”）。
+function probeAOS() {
+  return new Promise((resolve) => {
+    if (!('AbsoluteOrientationSensor' in window)) return resolve('不存在');
+    let s;
+    const done = (r) => { try { s?.stop(); } catch {} resolve(r); };
+    try { s = new AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'device' }); }
+    catch (e) { return resolve(`构造失败 ${e.name}: ${e.message}`); }
+    s.addEventListener('reading', () => done('有读数'));
+    s.addEventListener('error', (ev) => done(`报错 ${ev.error.name}: ${ev.error.message}`));
+    s.start();
+    setTimeout(() => done('2 秒内既无读数也无报错'), 2000);
+  });
+}
+
+const timeout = (p, ms = 2000) => Promise.race([p, sleep(ms).then(() => 'TIMEOUT')]);
+async function queryPerms() {
+  const out = {};
+  for (const name of ['accelerometer', 'gyroscope', 'magnetometer', 'geolocation', 'camera', 'screen-wake-lock']) {
+    try { out[name] = await timeout(navigator.permissions.query({ name }).then((r) => r.state)); } catch (e) { out[name] = 'ERR ' + e.name; }
+  }
+  return out;
+}
+
+// Screen Wake Lock：成功时带回 sentinel；status 写进记录。
+async function lockScreen() {
+  if (!('wakeLock' in navigator)) return { status: '不支持（没有 navigator.wakeLock）' };
+  const t = performance.now();
+  try {
+    const sentinel = await navigator.wakeLock.request('screen');
+    sentinel.addEventListener('release', () => logEvent('wakeLockRelease'));
+    return { sentinel, status: `成功（${Math.round(performance.now() - t)} ms）` };
+  } catch (e) { return { status: `失败 ${e.name}: ${e.message}` }; }
 }
 document.addEventListener('visibilitychange', () => logEvent('visibility', document.visibilityState));
 window.addEventListener('pagehide', () => logEvent('pagehide'));
@@ -90,7 +125,7 @@ function store(mode, fn) {
 store('readonly', (s) => s.count()).then((n) => (saved = n));
 function ctx() {
   const so = screen.orientation;
-  return { outdoor: $('outdoor').checked, calibrated: $('calibrated').checked, screen: so ? { type: so.type, angle: so.angle } : null,
+  return { plan: planName, outdoor: $('outdoor').checked, calibrated: $('calibrated').checked, screen: so ? { type: so.type, angle: so.angle } : null,
     geo: geo ? { lat: round1(geo.lat), lon: round1(geo.lon) } : null };
 }
 async function saveRecord(payload) {
@@ -141,8 +176,14 @@ function summarize(samples, dur) {
 function banner(text) { const b = $('banner'); b.style.display = text ? 'block' : 'none'; b.textContent = text || ''; }
 const vibrate = (p) => navigator.vibrate && navigator.vibrate(p);
 
-async function record(step, { dur, cd = 3, cues = [], extra }) {
-  if (rec) return null;
+// wake：记录期间请求 Screen Wake Lock，防止无触摸时自动熄屏打断记录。只有“亮屏对照”一步传 false。
+async function record(step, { dur, cd = 3, cues = [], extra, wake = true }) {
+  if (busy) return null;
+  busy = true;
+  try { return await recordInner(step, { dur, cd, cues, extra, wake }); } finally { busy = false; rec = null; }
+}
+async function recordInner(step, { dur, cd, cues, extra, wake }) {
+  const lock = wake ? await lockScreen() : { status: '未请求' };
   for (let i = cd; i > 0; i--) { banner(`${i} 秒后开始记录…`); await sleep(1000); }
   rec = { t0: performance.now(), samples: [], events: [] };
   vibrate(150);
@@ -156,17 +197,28 @@ async function record(step, { dur, cd = 3, cues = [], extra }) {
     await sleep(200);
   }
   const r = rec; rec = null;
+  const wakeLock = { status: lock.status, releasedEarly: lock.sentinel ? lock.sentinel.released : null };
+  await lock.sentinel?.release().catch(() => {});
   vibrate([200, 100, 200, 100, 200]);
   banner('');
   const actual = (performance.now() - r.t0) / 1000;
   const summary = summarize(r.samples, actual);
-  const ex = extra ? extra(summary) : undefined;
-  const status = await saveRecord({ step, dur: r2(actual), summary, extra: ex, events: r.events, samples: r.samples });
-  return { summary, extra: ex, status };
+  const ex = extra ? await extra(summary) : undefined;
+  const hidden = r.events.filter((e) => e[1] === 'visibility' && e[2] === 'hidden').map((e) => e[0]);
+  const status = await saveRecord({ step, dur: r2(actual), wakeLock, summary, extra: ex, events: r.events, samples: r.samples });
+  return { summary, extra: ex, status, wakeLock, hidden };
 }
 function fmt(summary) {
   return Object.entries(summary).map(([k, s]) =>
     `${k}: 方位 ${s.az.mean}±${s.az.std}（峰峰 ${s.az.p2p}） 仰角 ${s.el.mean}±${s.el.std}（峰峰 ${s.el.p2p}） ${s.hz}Hz`).join('\n');
+}
+function fmtRec(r) {
+  const lines = [fmt(r.summary) || '没有任何方向读数'];
+  lines.push(`Wake Lock：${r.wakeLock.status}` + (r.wakeLock.releasedEarly ? '，记录中途被释放' : ''));
+  lines.push(r.hidden.length ? `页面不可见 ${r.hidden.length} 次，第一次在第 ${(r.hidden[0] / 1000).toFixed(1)} 秒` : '记录期间页面一直可见');
+  if (r.extra) lines.push(JSON.stringify(r.extra, null, 1));
+  lines.push(r.status);
+  return lines.join('\n');
 }
 
 // ---------------- 定位 ----------------
@@ -267,15 +319,30 @@ const STEPS = [
   { id: 'screenL', dur: 5, cd: 5, title: '屏幕方向：横屏（左转，5 秒）', instr: '手机向左转成横屏，等页面转过来，再点开始，背面贴墙 1。' },
   { id: 'screenR', dur: 5, cd: 5, title: '屏幕方向：横屏（右转，5 秒）', instr: '手机向右转成横屏，等页面转过来，再点开始，背面贴墙 1。' },
   { id: 'life', dur: 45, cd: 3, title: '后台与锁屏（45 秒）', instr: '开始后：按 Home 回到桌面约 5 秒再回来；然后按电源键锁屏约 5 秒，再解锁回来。直到震动结束。' },
-  { id: 'calib', kind: 'mark', title: '8 字校准', instr: '拿着手机在空中画几次 8 字，然后点“完成”。之后重做“背面贴墙 1”和“天体对照”，对比校准前后。' },
+  { id: 'calib', kind: 'mark', title: '8 字校准', instr: '拿着手机在空中慢慢画几次 8 字，然后点“完成”。之后的记录会标为“已校准”，可以和校准前对比。' },
+  { id: 'wakeOff', dur: 50, cd: 3, wake: false, title: '亮屏对照：不加 Wake Lock（50 秒）', instr: '先确认系统“屏幕超时”是 30 秒、省电模式已关闭（不是的话把实际情况写进备注）。点开始后把手机屏幕朝上放在桌上，别碰。正常情况下约 30 秒后屏幕变暗、熄灭。熄屏后再等半分钟左右，按电源键解锁回到本页，等结果出现。' },
+  { id: 'wakeOn', dur: 70, cd: 3, title: 'Wake Lock 亮屏（70 秒）', instr: '同上放好，别碰。这一步页面会请求 Screen Wake Lock。看 70 秒里屏幕会不会变暗或熄灭；如果熄灭了，过了 70 秒再解锁回来。结果里写着 Wake Lock 是否请求成功、页面是否一直可见。' },
+  { id: 'sensorsOff', dur: 10, cd: 3, title: '关闭“运动传感器”后（10 秒）', instr: '先把本站的“运动传感器”权限关掉。Chrome：点地址栏左侧的图标 →“权限”→ 运动传感器，关掉；那里没有的话，⋮ → 设置 → 网站设置 → 运动传感器，关掉。Samsung Internet：菜单 → 设置 →“网站和下载”→“网站权限”里找；找不到就在备注里写“没有这个设置”，直接点开始。改完刷新页面，等“环境”自检出结果，再点开始，拿着手机随便转 10 秒。结束后把设置改回“允许”。',
+    extra: async () => ({ permissions: await queryPerms(), loadSensorError: sensorError, newAOS: await probeAOS(), countsSinceLoad: { ...counts } }) },
 ];
+
+// ?plan= 只显示这一轮要做的步骤，按要做的顺序编号；不带参数显示全部步骤。
+const PLANS = {
+  outdoor: { outdoor: true, steps: ['geoHigh', 'geoLow', ['target', { title: '天体对照：校准前（瞄 1 次）' }], 'calib', ['target', { title: '天体对照：校准后（至少 3 次，尽量换不同方向的目标）' }], 'spin'] },
+  indoor: { outdoor: false, steps: ['still', 'wall1', 'wall2', 'wall3', 'wall4', 'magnet', 'wakeOff', 'wakeOn', 'sensorsOff'] },
+};
+const planName = new URLSearchParams(location.search).get('plan');
+const plan = PLANS[planName];
+if (plan) $('outdoor').checked = plan.outdoor;
+for (const a of document.querySelectorAll('#plans a')) if (a.dataset.plan === (plan ? planName : 'all')) a.classList.add('cur');
 
 function renderSteps() {
   const root = $('steps');
-  for (const s of STEPS) {
+  const list = plan ? plan.steps.map((p) => (Array.isArray(p) ? { ...STEPS.find((s) => s.id === p[0]), ...p[1] } : STEPS.find((s) => s.id === p))) : STEPS;
+  list.forEach((s, i) => {
     const div = document.createElement('div');
     div.className = 'step';
-    div.innerHTML = `<b>${s.title}</b><p>${s.instr}</p>`;
+    div.innerHTML = `<b>${i + 1}. ${s.title}</b><p>${s.instr}</p>`;
     const btn = document.createElement('button');
     btn.textContent = s.kind === 'target' ? '打开摄像头' : s.kind === 'mark' ? '完成' : s.kind === 'geo' ? '定位' : '开始';
     const res = document.createElement('div');
@@ -288,14 +355,14 @@ function renderSteps() {
         else if (s.kind === 'target') { await openCam(res); targetRes = res; }
         else {
           const r = await record(s.id, s);
-          if (r) res.textContent = `${fmt(r.summary)}\n${r.status}`;
+          if (r) res.textContent = fmtRec(r);
         }
         div.classList.add('done');
       } finally { btn.disabled = false; }
     };
     div.append(btn, res);
     root.append(div);
-  }
+  });
 }
 let targetRes = null;
 $('camRec').onclick = async () => {
@@ -324,14 +391,10 @@ async function envCheck() {
     requestPermission: typeof window.DeviceOrientationEvent?.requestPermission,
     AbsoluteOrientationSensor: 'AbsoluteOrientationSensor' in window, RelativeOrientationSensor: 'RelativeOrientationSensor' in window,
     screenOrientation: 'orientation' in screen, geolocation: 'geolocation' in navigator,
-    mediaDevices: !!navigator.mediaDevices?.getUserMedia, vibrate: 'vibrate' in navigator,
+    mediaDevices: !!navigator.mediaDevices?.getUserMedia, vibrate: 'vibrate' in navigator, wakeLock: 'wakeLock' in navigator,
   };
   $('env').textContent = '自检中（约 3 秒）…';
-  const timeout = (p) => Promise.race([p, sleep(2000).then(() => 'TIMEOUT')]);
-  const permissions = {};
-  for (const name of ['accelerometer', 'gyroscope', 'magnetometer', 'geolocation', 'camera']) {
-    try { permissions[name] = await timeout(navigator.permissions.query({ name }).then((r) => r.state)); } catch (e) { permissions[name] = 'ERR ' + e.name; }
-  }
+  const permissions = await queryPerms();
   let uaData = null;
   try { uaData = await timeout(navigator.userAgentData?.getHighEntropyValues(['fullVersionList', 'platformVersion', 'model'])); } catch (e) { uaData = 'ERR ' + e.name; }
   await sleep(3000);

@@ -32,6 +32,9 @@
   #cam .bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; background: rgba(0,0,0,.55); }
   select { font-size: 16px; max-width: 100%; }
   input[type=text] { width: 95%; font-size: 15px; }
+  #plans { margin: 10px 0 0; font-size: 16px; }
+  #plans a { color: #9cf; padding: 4px 6px; }
+  #plans a.cur { color: #111; background: #9cf; border-radius: 4px; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -43,6 +46,8 @@
   </table>
   <div id="status"></div>
 </div>
+
+<p id="plans">这一轮：<a data-plan="outdoor" href="?plan=outdoor">室外</a> · <a data-plan="indoor" href="?plan=indoor">室内</a> · <a data-plan="all" href="./">全部步骤</a></p>
 
 <h2>环境</h2>
 <div id="env" class="res"></div>
