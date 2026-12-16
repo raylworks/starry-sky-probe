@@ -23,4 +23,15 @@
 - 星表 `identify/stars.js` 由 `identify/build-stars.mjs` 从 HYG v4.1（CC BY-SA 4.0）和 Stellarium 中国星空文化 `index.json`（CC BY-SA 4.0）生成，取名规则同 ticket 08；因此 `stars.js` 也以 CC BY-SA 4.0 发布。行星和月亮位置用 `astronomy.js` 实时计算。
 - 只在内存里保存设置，不记录、不上传位置。
 
+## 对齐原型（`align/`）
+
+《星空》ticket 17《跟随模式的对齐与平滑原型》的一次性原型，在认星原型的星图上改。方位 = 陀螺仪方向（`deviceorientation`，相对）+ 方位修正量：手动对齐之前，修正量按时间常数缓慢跟随"罗盘方向（`deviceorientationabsolute`）+ WMM 磁偏角 − 陀螺仪方向"；手动对齐之后锁定。页面从后台恢复时丢掉 α/β/γ 全为 0 的事件，用罗盘搭桥。
+
+- 页面地址：<https://raylworks.github.io/starry-sky-probe/align/?plan=night>
+- 右上角"步骤"是当晚的测试步骤，按顺序编号；⚙ 里可以切换：对齐方式（拖动 / 一键 / 两种都行）、一键对齐的入口（屏幕按钮 / 设置面板里 / 长按星图）和目标（亮于 1 等或 2 等的恒星，加行星、月亮，可选太阳）、平滑时间常数（0 / 50 / 100 / 200 ms）、仰角高时减慢、对齐前跟随罗盘的时间常数（1 / 3 / 10 / 30 秒）、磁偏角修正开关、对齐提示的两种写法。
+- 左下角粉色"核对"是测试用的：对准一个天体点它，记录 2 秒的指向，选出对准的是哪个，算出星图和罗盘各差多少（真值按 1 位小数坐标、加大气折射计算）。可以改用摄像头十字瞄准。
+- 逻辑在 `align/heading.js`（纯逻辑，不碰 DOM）；页面在 `align/app.js`。星表沿用 `identify/stars.js`。
+- 磁偏角用 [geomagnetism](https://github.com/naturalatlas/geomagnetism) 0.2.0（Apache-2.0，含 WMM2025）。原包是 CommonJS，`align/geomagnetism.js` 是用 esbuild 打包成的 ES module，许可证见 `align/geomagnetism.LICENSE.txt`。
+- 所有原始读数（两路方向事件）、状态快照和操作都存在本机 IndexedDB，在"步骤"最后导出 JSON。记录里的经纬度只保留 1 位小数，页面所有计算也都用这个取整后的位置。
+
 用完即弃，不再维护。

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#060c1c">
+<title>对齐原型（一次性）</title>
+<!--
+  原型（用完即弃）：starry-sky ticket 17《跟随模式的对齐与平滑原型》。
+  在认星原型（../identify/）的星图上改：方位 = 陀螺仪方向 + 方位修正量（ADR-0004）。
+  比较拖动对齐和对准天体一键对齐、三档平滑、对齐前跟随罗盘的快慢、磁偏角修正，
+  用"核对"按钮记录星图与真实天体的偏差。全部读数和操作存在本机 IndexedDB，在"步骤"里导出 JSON。
+  逻辑在 heading.js（纯逻辑，不碰 DOM），页面在 app.js。
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #060c1c; color: #eee; overflow: hidden;
+    font-family: system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; -webkit-user-select: none; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #status { position: fixed; left: 6px; top: 6px; right: 100px; font-size: 11px; line-height: 1.35; color: #9ab;
+    background: rgba(0,0,0,.45); padding: 3px 6px; border-radius: 6px; pointer-events: none; white-space: pre-wrap; }
+  #status.hidden { display: none; }
+  .round { position: fixed; top: 6px; width: 42px; height: 42px; border-radius: 21px; border: 0;
+    background: rgba(255,255,255,.14); color: #fff; font-size: 15px; z-index: 20; }
+  #gear { right: 6px; font-size: 22px; }
+  #stepsBtn { right: 52px; }
+  #alignBtn { position: fixed; right: 14px; bottom: 22px; padding: 12px 22px; border-radius: 26px; border: 0; font-size: 19px; font-weight: 700;
+    background: rgba(60,110,200,.92); color: #fff; display: none; z-index: 20; }
+  #checkBtn { position: fixed; left: 14px; bottom: 22px; padding: 10px 16px; border-radius: 22px; font-size: 16px; font-weight: 700;
+    background: rgba(90,20,70,.9); color: #ffb3e6; border: 2px dashed #ff7ad0; z-index: 20; }
+  #checkBtn small { display: block; font-size: 10px; font-weight: 400; }
+  #toast { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); width: max-content; max-width: 86%; background: rgba(0,0,0,.86);
+    padding: 10px 16px; border-radius: 10px; font-size: 16px; line-height: 1.45; display: none; z-index: 60; text-align: center; white-space: pre-wrap; }
+  #banner { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px; font-size: 22px; text-align: center; background: #a50; display: none; z-index: 70; }
+  .sheet { position: fixed; left: 6px; right: 6px; top: 86px; bottom: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(15,20,40,.97);
+    border: 1px solid #456; display: none; z-index: 40; font-size: 15px; overflow-y: auto; -webkit-user-select: text; user-select: text; }
+  .sheet .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 7px 0; }
+  .sheet .row > b { width: 100%; font-weight: 600; color: #9cf; font-size: 13px; }
+  .sheet button { font-size: 15px; padding: 7px 11px; border-radius: 8px; border: 1px solid #567; background: #234; color: #fff; }
+  .sheet button.on { background: #ffd84a; color: #111; border-color: #ffd84a; }
+  .sheet button:disabled { opacity: .35; }
+  .sheet small { color: #89a; }
+  #panel { bottom: auto; max-height: calc(100% - 98px); }
+  .step { border: 1px solid #345; border-radius: 8px; padding: 6px 8px; margin: 8px 0; }
+  .step.done { border-color: #3a6; }
+  .step.cur { border-color: #ffd84a; }
+  .step p { margin: 3px 0 6px; color: #bcd; line-height: 1.5; }
+  #suggest { color: #ffe29a; font-size: 14px; line-height: 1.5; }
+  #note { width: 96%; font-size: 16px; padding: 6px; }
+  #picker { position: fixed; left: 10px; right: 10px; bottom: 10px; max-height: 70%; overflow-y: auto; padding: 10px; border-radius: 12px;
+    background: rgba(15,20,40,.97); border: 1px solid #ff7ad0; display: none; z-index: 80; }
+  #picker b { display: block; color: #ffb3e6; margin-bottom: 6px; }
+  #picker button { display: block; width: 100%; text-align: left; font-size: 18px; padding: 9px 12px; margin: 5px 0; border-radius: 8px; border: 1px solid #567; background: #234; color: #fff; }
+  #picker button.cancel { text-align: center; background: #422; }
+  #cam { position: fixed; inset: 0; background: #000; display: none; z-index: 50; }
+  #cam video { width: 100%; height: 100%; object-fit: cover; }
+  #cam .cross { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border: 2px solid #f33; border-radius: 50%; }
+  #cam .cross::before, #cam .cross::after { content: ''; position: absolute; background: #f33; }
+  #cam .cross::before { left: 29px; top: -20px; width: 2px; height: 100px; }
+  #cam .cross::after { top: 29px; left: -20px; height: 2px; width: 100px; }
+  #cam .hud { position: absolute; left: 0; right: 0; top: 0; padding: 8px; background: rgba(0,0,0,.55); font-size: 15px; white-space: pre; }
+  #cam .bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px; background: rgba(0,0,0,.55); text-align: center; }
+  #cam .bar button { font-size: 18px; padding: 10px 18px; margin: 0 6px; border-radius: 10px; border: 0; background: #357; color: #fff; }
+  #intro { position: fixed; inset: 0; background: #060c1c; z-index: 90; padding: 24px 22px; overflow: auto; font-size: 16px; line-height: 1.55; }
+  #intro h1 { font-size: 24px; margin: 8px 0 12px; }
+  #intro li { margin: 4px 0; }
+  #intro button { display: block; width: 100%; margin-top: 18px; font-size: 22px; padding: 14px; border-radius: 14px; border: 0; background: #ffd84a; color: #111; font-weight: 700; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="status"></div>
+<button id="stepsBtn" class="round">步骤</button>
+<button id="gear" class="round" aria-label="设置">⚙</button>
+<button id="alignBtn">对齐</button>
+<button id="checkBtn">核对<small>测试用</small></button>
+<div id="toast"></div>
+<div id="banner"></div>
+
+<div id="panel" class="sheet">
+  <div class="row" id="panelAlignRow"><b>一键对齐（入口选"设置面板里"时在这里）：先把手机对准一颗认得的亮星</b>
+    <button id="panelAlign">对齐</button></div>
+  <div class="row"><b>恢复自动对齐（只在已经手动对齐时可用）</b><button id="resetAuto">恢复自动对齐</button></div>
+  <div class="row"><b>对齐方式</b>
+    <button data-k="alignMethod" data-v="drag">拖动</button><button data-k="alignMethod" data-v="tap">一键</button><button data-k="alignMethod" data-v="both">两种都行</button></div>
+  <div class="row"><b>一键对齐的入口</b>
+    <button data-k="entry" data-v="button">屏幕按钮</button><button data-k="entry" data-v="panel">设置面板里</button><button data-k="entry" data-v="longpress">长按星图</button></div>
+  <div class="row"><b>一键对齐的目标（月亮和行星总在里面）</b>
+    <button data-k="tapTargets" data-v="mag1">亮于 1 等的恒星</button><button data-k="tapTargets" data-v="label">亮于 2 等的恒星（同常驻标注）</button></div>
+  <div class="row"><b>太阳能不能当一键对齐的目标（白天才用得上）</b>
+    <button data-k="sunTarget" data-v="0">不能</button><button data-k="sunTarget" data-v="1">能</button></div>
+  <div class="row"><b>屏幕中心标记</b>
+    <button data-k="reticle" data-v="1">显示</button><button data-k="reticle" data-v="0">不显示</button></div>
+  <div class="row"><b>平滑（时间常数）</b>
+    <button data-k="smoothTau" data-v="0">不平滑</button><button data-k="smoothTau" data-v="50">50 ms</button><button data-k="smoothTau" data-v="100">100 ms</button><button data-k="smoothTau" data-v="200">200 ms</button></div>
+  <div class="row"><b>仰角高时减慢跟随（60° 起，到 85° 降到 35%）</b>
+    <button data-k="highElSlow" data-v="0">不减慢</button><button data-k="highElSlow" data-v="1">减慢</button></div>
+  <div class="row"><b>对齐前跟随罗盘的快慢（时间常数）</b>
+    <button data-k="compassTau" data-v="1">1 秒</button><button data-k="compassTau" data-v="3">3 秒</button><button data-k="compassTau" data-v="10">10 秒</button><button data-k="compassTau" data-v="30">30 秒</button></div>
+  <div class="row"><b>磁偏角修正（自动对齐用）</b>
+    <button data-k="declOn" data-v="1" id="declOnBtn">修正</button><button data-k="declOn" data-v="0">不修正</button></div>
+  <div class="row"><b>核对时怎么瞄准</b>
+    <button data-k="checkCam" data-v="0">肉眼（让星被屏幕中心挡住）</button><button data-k="checkCam" data-v="1">摄像头十字</button></div>
+  <div class="row"><b>对齐提示的写法</b>
+    <button data-k="prompt" data-v="A">A</button><button data-k="prompt" data-v="B">B</button><button id="showPrompt">再显示一次</button></div>
+  <div class="row"><b>视野（也可以双指缩放）</b>
+    <button id="fovMinus">−</button><span id="fovVal"></span><button id="fovPlus">＋</button></div>
+  <div class="row"><button id="fs">全屏</button><button id="statusToggle">隐藏/显示状态栏</button><button id="close">关闭设置</button></div>
+  <small>原型：只有跟随模式；常驻标注标到 2 等，行星和月亮都标，允许重叠。太阳画出来但不标注。背景始终是夜空。星表 HYG v4.1、中文名 Stellarium 中国星空文化（均 CC BY-SA 4.0），位置用 astronomy-engine，磁偏角用 geomagnetism（WMM2025，Apache-2.0）。</small>
+</div>
+
+<div id="stepsPanel" class="sheet">
+  <div class="row"><b>现在能用的亮天体（方向、高度）</b><div id="suggest"></div></div>
+  <div id="steps"></div>
+  <div class="row"><b>备注（写完点"保存备注"，会带上时间）</b>
+    <input type="text" id="note" placeholder="例如：拖动对齐比一键准；200 ms 拖着走"><button id="saveNote">保存备注</button></div>
+  <div class="row"><b>导出</b><button class="share">分享文件</button><button class="download">下载文件</button><button class="clear">清空记录</button></div>
+  <div id="exportMsg" class="res"></div>
+  <div class="row"><button id="closeSteps">关闭</button></div>
+</div>
+
+<div id="picker"><b id="pickerTitle">刚才对准的是哪个？</b><div id="pickerList"></div></div>
+
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="cross"></div>
+  <div class="hud" id="hud"></div>
+  <div class="bar"><button id="camRec">记录 2 秒</button><button id="camClose">关闭摄像头</button></div>
+</div>
+
+<div id="intro">
+  <h1>对齐原型 🧭</h1>
+  <p>一次性的测试页：试几种把星图和真实天空对齐的方法，并记录误差。</p>
+  <ul>
+    <li>到室外开阔处再点"开始"。会请求位置（只在手机上用，不上传；记录里只留 1 位小数）。</li>
+    <li>右上角"步骤"里是今晚要做的事，按顺序做。⚙ 里可以切换各种做法。</li>
+    <li>左下角粉色的"核对"是测试用的：对准一个天体点它，记下星图差多少。</li>
+    <li>所有读数存在这个浏览器里，最后在"步骤"里导出。</li>
+  </ul>
+  <button id="start">开始</button>
+</div>
+
+<script src="../astronomy.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
