@@ -523,7 +523,7 @@ cv.addEventListener('wheel', (e) => { S.fov = clamp(S.fov * (e.deltaY > 0 ? 1.1 
 // ---------------- 测试步骤 ----------------
 // opts：[按钮文字, 要切换的设置, 附加动作]；reset：开始这一步时先恢复自动对齐；timer：计时转圈。
 const STEPS = [
-  { id: 'start', title: '开始前', instr: '到室外开阔、离汽车和铁栏杆远一点的地方。点"开始"后允许位置。等状态栏第 3 行"罗盘"后面出现 Hz 数字，再往下做。今晚有月亮，可以用它。' },
+  { id: 'start', title: '开始前', instr: '到室外开阔、离汽车和铁栏杆远一点的地方。点"开始"后允许位置。等状态栏第 3 行"罗盘"后面出现 Hz 数字，再往下做。天上有月亮的话，也可以用它。' },
   { id: 'autoPolaris', title: '自动对齐：核对北极星（约 2 分钟）', preset: { declOn: true, compassTau: 10, smoothTau: 100, alignMethod: 'both', checkCam: false }, reset: true,
     instr: '现在还没手动对齐，星图按罗盘自动对齐。这一步和下一步都别拖动星图、别点"对齐"。\n核对的做法：把手机举到眼前，手机尽量和视线垂直，让天上那颗星正好被手机屏幕中心挡住；点左下角"核对"，保持 2 秒不动，震动后在列表里选你对准的那颗。\n面朝正北找到北极星，核对 2 次。' },
   { id: 'autoStars', title: '自动对齐：核对不同方向的亮星（约 3 分钟）', instr: '在最上面"现在能用的亮天体"里，挑 3–4 个方向不同（东、南、西最好各一个）、你认得的，每个核对 1 次。' },
@@ -581,7 +581,7 @@ function renderSteps() {
   STEPS.forEach((s, i) => {
     const div = document.createElement('div');
     div.className = 'step' + (done.has(s.id) ? ' done' : '') + (curStep === i ? ' cur' : '');
-    div.innerHTML = `<b>${i + 1}. ${s.title}</b><p>${s.instr.replace(/\n/g, '<br>')}</p>`;
+    div.innerHTML = `<b>${i + 1}. ${s.title}${done.has(s.id) ? '<span class="doneTag">✓ 已完成</span>' : ''}</b><p>${s.instr.replace(/\n/g, '<br>')}</p>`;
     const bar = document.createElement('div');
     const mk = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; bar.append(b); };
     if (s.timer) mk('开始', () => runTimer(s, i, s.timer));
@@ -596,7 +596,9 @@ function renderSteps() {
     });
     else if (s.export) { mk('分享文件', share); mk('下载文件', download); }
     else mk('开始这一步', () => { stepStart(s, i); closeSteps(); });
-    mk('完成 ✓', () => { done.add(s.id); recEvent('step', { id: s.id, n: i + 1, action: 'done' }); renderSteps(); });
+    // 步骤做完由用户自己标记（只存在内存里，刷新页面后清空）；标错了可以撤销。
+    if (done.has(s.id)) mk('撤销"已完成"', () => { done.delete(s.id); recEvent('step', { id: s.id, n: i + 1, action: 'undone' }); renderSteps(); });
+    else mk('标记为已完成', () => { done.add(s.id); recEvent('step', { id: s.id, n: i + 1, action: 'done' }); renderSteps(); });
     div.append(bar);
     root.append(div);
   });
